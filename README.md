@@ -12,7 +12,7 @@ Ansible playbook for hardening new Debian/Ubuntu VPS instances. Run from macOS; 
 ## Architecture
 
 ```
-baseline → tailscale → os_hardening → ssh_hardening → firewall → fail2ban → auto_updates → auditd → service_cleanup → dokploy
+baseline → tailscale → os_hardening → ssh_hardening → firewall → fail2ban → auto_updates → auditd → service_cleanup → dokploy → gvisor
 ```
 
 Role order is important. Tailscale must be up **before** the firewall role blocks public SSH.
@@ -89,6 +89,7 @@ Role defaults live in each role's `defaults/main.yml`. Shared deployment policy 
 | `dokploy_tailscale_only`       | `true`                                  | Restrict Dokploy to Tailscale interface.                                                                     |
 | `dokploy_version`              | `""`                                    | Pin Dokploy version (empty = latest).                                                                        |
 | `dokploy_advertise_addr`       | `""`                                    | Docker Swarm advertise address (empty = auto-detect).                                                        |
+| `gvisor_install`               | `false`                                 | Install gVisor `runsc` and register it as Docker runtime `runsc`, for Dokploy Sandboxes.                     |
 | `firewall_public_tcp_ports`    | `[80, 443]` if `dokploy_install`, else `[]` | TCP ports open to the public internet.                                                                   |
 | `docker_public_tcp_ports`      | `[80, 443]` if `dokploy_install`, else `[]` | Container TCP ports routed from the public internet.                                                     |
 | `ufw_forward_policy`           | `"DROP"`                                | UFW default forward policy.                                                                                  |
@@ -128,6 +129,7 @@ Role defaults live in each role's `defaults/main.yml`. Shared deployment policy 
 | `auditd`                         | `auditd`          | Audit logging rules                                    |
 | `service_cleanup`                | `service_cleanup` | Turn avahi, bluetooth and Samba on or off              |
 | `dokploy`                        | `dokploy`         | Install Dokploy (optional, gated by `dokploy_install`) |
+| `gvisor`                         | `gvisor`          | Install gVisor runtime (optional, gated by `gvisor_install`) |
 
 
 ## Risks
@@ -142,6 +144,14 @@ Role defaults live in each role's `defaults/main.yml`. Shared deployment policy 
 | Tailscale auth key already consumed      | Playbook checks backend state; skips `tailscale up` if already `Running`                       |
 | Tailscale goes down                      | sshd still listens on port 22; keep VPS provider console access as emergency backdoor          |
 | Unattended reboot leaves host down or GPU missing (dkms module fails on new kernel; recovery needs physical console since SSH is Tailscale-only) | Reboots only at `auto_reboot_time` when required; set `auto_reboot: false` in a host's local.yml to opt out |
+
+## Dokploy Sandboxes with gVisor
+
+- Set `gvisor_install: true` in `inventory/host_vars/<host>/local.yml`
+- Run `ansible-playbook playbooks/harden.yml --tags gvisor -K`
+- In Dokploy, New Sandbox → set Runtime to `runsc`
+- Caveat: `/tmp` in the sandbox is in-memory, so Dokploy `writeFile` to `/tmp` is invisible to commands
+- Run untrusted code on a server that does not host your apps
 
 
 ## Migrating Dokploy to New Host

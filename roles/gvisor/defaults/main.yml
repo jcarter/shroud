@@ -1,0 +1,5 @@
+---
+# Set true to install gVisor (runsc) and register it as Docker runtime `runsc`.
+# Requires Docker (installed by the dokploy role). Running `--tags gvisor`
+# without enabling this is a safe no-op.
+gvisor_install: false

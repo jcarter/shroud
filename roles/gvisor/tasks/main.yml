@@ -1,0 +1,105 @@
+---
+# All tasks are gated by gvisor_install. Running `--tags gvisor` without
+# setting gvisor_install=true is a safe no-op.
+#
+# Requires: Docker installed (dokploy role; this role runs after it).
+# The runtime args are what Dokploy Sandboxes need: file-access=shared lets
+# Dokploy read and write files in the sandbox, overlay2=none disables the
+# in-memory rootfs overlay.
+
+- name: gVisor installation and Docker runtime registration
+  when: gvisor_install | bool
+  block:
+    - name: Check that Docker is installed
+      ansible.builtin.stat:
+        path: /usr/bin/docker
+      register: gvisor_docker_binary
+
+    - name: Require Docker
+      ansible.builtin.fail:
+        msg: "Docker not found; install it first (set dokploy_install=true and run the dokploy role)."
+      when:
+        - not ansible_check_mode
+        - not gvisor_docker_binary.stat.exists
+
+    - name: Add gVisor apt signing key
+      ansible.builtin.get_url:
+        url: https://gvisor.dev/archive.key
+        dest: /usr/share/keyrings/gvisor-archive-keyring.asc
+        mode: '0644'
+      register: gvisor_keyring
+
+    - name: Add gVisor apt source
+      ansible.builtin.copy:
+        content: >-
+          deb [arch={{ 'amd64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }}
+          signed-by=/usr/share/keyrings/gvisor-archive-keyring.asc]
+          https://storage.googleapis.com/gvisor/releases release main
+        dest: /etc/apt/sources.list.d/gvisor.list
+        mode: '0644'
+        owner: root
+        group: root
+      register: gvisor_repository
+
+    - name: Update apt cache after gVisor repository changes
+      ansible.builtin.apt:
+        update_cache: true
+      when: gvisor_keyring.changed or gvisor_repository.changed
+
+    # A new repository is only predicted in check mode, so apt cannot use it yet.
+    - name: Install runsc
+      ansible.builtin.apt:
+        name: runsc
+        state: present
+        update_cache: false
+      register: gvisor_package
+      when: not ansible_check_mode or not (gvisor_keyring.changed or gvisor_repository.changed)
+
+    - name: Register runsc as a Docker runtime
+      when: not ansible_check_mode or not (gvisor_package.changed | default(false))
+      block:
+        - name: Locate runsc
+          ansible.builtin.command: which runsc
+          register: gvisor_runsc_which
+          changed_when: false
+          check_mode: false
+
+        - name: Check for existing Docker daemon configuration
+          ansible.builtin.stat:
+            path: /etc/docker/daemon.json
+          register: gvisor_docker_daemon_config_stat
+
+        - name: Read existing Docker daemon configuration
+          ansible.builtin.slurp:
+            src: /etc/docker/daemon.json
+          register: gvisor_docker_daemon_config_file
+          when: gvisor_docker_daemon_config_stat.stat.exists
+
+        - name: Parse existing Docker daemon configuration
+          ansible.builtin.set_fact:
+            gvisor_docker_daemon_config: >-
+              {{
+                (gvisor_docker_daemon_config_file.content | b64decode | from_json)
+                if gvisor_docker_daemon_config_stat.stat.exists
+                else {}
+              }}
+
+        # recursive=true keeps other runtimes (for example nvidia) intact.
+        - name: Write Docker daemon configuration
+          ansible.builtin.copy:
+            content: |
+              {{
+                gvisor_docker_daemon_config
+                | combine({'runtimes': {'runsc': {
+                    'path': gvisor_runsc_which.stdout | trim,
+                    'runtimeArgs': ['--overlay2=none', '--file-access=shared']
+                  }}}, recursive=true)
+                | to_nice_json
+              }}
+            dest: /etc/docker/daemon.json
+            owner: root
+            group: root
+            mode: "0640"
+            backup: true
+            validate: "dockerd --validate --config-file=%s"
+          notify: Reload Docker

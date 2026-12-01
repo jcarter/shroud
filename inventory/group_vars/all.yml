@@ -32,5 +32,6 @@ os_auth_pw_max_age: 99999   # Disable forced password rotation; SSH uses keys an
 # These values are consumed by standalone playbooks as well as the Dokploy role.
 # =============================================================================
 dokploy_install: false
+gvisor_install: false
 dokploy_docker_dns_servers:
   - "100.100.100.100"         # Tailscale Quad100; stable Docker DNS with MagicDNS support
