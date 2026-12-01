@@ -194,3 +194,35 @@
                   == dokploy_docker_dns_servers
                 fail_msg: "FAIL — Docker DNS servers do not match dokploy_docker_dns_servers"
                 success_msg: "PASS — Docker uses the configured stable DNS servers"
+
+    # ------------------------------------------------------------------ gvisor
+    - name: Optional gVisor verification
+      when: gvisor_install | bool
+      block:
+        - name: Get Docker runtimes
+          ansible.builtin.command: docker info --format '{% raw %}{{json .Runtimes}}{% endraw %}'
+          register: gvisor_docker_runtimes
+          changed_when: false
+
+        - name: Assert Docker has the runsc runtime registered
+          ansible.builtin.assert:
+            that: "'runsc' in (gvisor_docker_runtimes.stdout | from_json)"
+            fail_msg: "FAIL — Docker runtime runsc is not registered"
+            success_msg: "PASS — Docker runtime runsc is registered"
+
+        - name: Validate Docker daemon configuration for gVisor
+          ansible.builtin.command: dockerd --validate --config-file=/etc/docker/daemon.json
+          changed_when: false
+
+        - name: Read Docker daemon configuration for gVisor
+          ansible.builtin.slurp:
+            src: /etc/docker/daemon.json
+          register: gvisor_daemon_config_file
+
+        - name: Assert runsc uses shared file access (required by Dokploy)
+          ansible.builtin.assert:
+            that: >-
+              '--file-access=shared' in
+              (gvisor_daemon_config_file.content | b64decode | from_json).runtimes.runsc.runtimeArgs
+            fail_msg: "FAIL — runsc runtimeArgs lack --file-access=shared"
+            success_msg: "PASS — runsc runtimeArgs include --file-access=shared"
